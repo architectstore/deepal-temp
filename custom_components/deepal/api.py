@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 from dataclasses import dataclass
 from typing import Any
 
@@ -12,6 +13,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from .const import BASE_URL, REQUEST_ENCRYPTION_PUBLIC_KEY
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class DeepalApiError(Exception):
@@ -137,6 +140,7 @@ class DeepalClient:
 
     async def _post(self, path: str, payload: dict[str, Any] | None = None, *, include_auth: bool = True) -> Any:
         url = f"{BASE_URL}{path}"
+        _LOGGER.debug("Deepal API POST %s", path)
         try:
             body = json.dumps(payload or {}, separators=(",", ":"), ensure_ascii=False)
             async with self._session.post(
@@ -149,9 +153,12 @@ class DeepalClient:
                 body = await resp.json(content_type=None)
         except ClientResponseError as err:
             if err.status in (401, 403):
+                _LOGGER.debug("Deepal API auth error %s for %s", err.status, path)
                 raise DeepalAuthError(f"Deepal auth failed: HTTP {err.status}") from err
+            _LOGGER.debug("Deepal API HTTP error %s for %s", err.status, path)
             raise DeepalApiError(f"Deepal HTTP error {err.status} for {path}") from err
         except (ClientError, TimeoutError) as err:
+            _LOGGER.debug("Deepal API request failed for %s: %s", path, err)
             raise DeepalApiError(f"Deepal request failed for {path}: {err}") from err
 
         if not isinstance(body, dict):
@@ -173,12 +180,14 @@ class DeepalClient:
             ):
                 raise DeepalAuthError(f"Deepal auth failed: {code} {msg}")
             raise DeepalApiError(f"Deepal API error for {path}: {code} {msg}")
+        _LOGGER.debug("Deepal API POST %s -> success", path)
         return body.get("data")
 
     async def refresh_tokens(self) -> DeepalTokens:
         """Refresh the bearer token using the captured app endpoint."""
         if not self.tokens.refresh_token:
             raise DeepalAuthError("No refresh token is available")
+        _LOGGER.info("Deepal refreshing access token")
         data = await self._post(
             "/intl-app-gw/intl-app-auth/api/auth/refresh-token",
             {"refreshToken": self.tokens.refresh_token},
@@ -188,10 +197,12 @@ class DeepalClient:
         self.tokens = DeepalTokens(str(data["token"]), data.get("refreshToken") or self.tokens.refresh_token)
         if data.get("cacToken"):
             self.cac_token = data.get("cacToken")
+        _LOGGER.info("Deepal access token refreshed successfully")
         return self.tokens
 
     async def send_auth_code(self, *, country_code: str, mobile: str) -> None:
         """Request an SMS login code."""
+        _LOGGER.info("Deepal requesting SMS auth code for country +%s", country_code)
         await self._post(
             "/intl-app-gw/intl-app-auth/api/login/send-auth-code",
             {
@@ -200,6 +211,7 @@ class DeepalClient:
             },
             include_auth=False,
         )
+        _LOGGER.info("Deepal SMS auth code sent successfully")
 
     async def login_by_mobile_code(
         self,
@@ -211,6 +223,7 @@ class DeepalClient:
         pub_key: str,
     ) -> dict[str, Any]:
         """Login using SMS code and a generated command-signing public key."""
+        _LOGGER.info("Deepal logging in via SMS code for country +%s", country_code)
         data = await self._post(
             "/intl-app-gw/intl-app-auth/api/login/login-by-mobile-code",
             {
@@ -226,6 +239,7 @@ class DeepalClient:
             raise DeepalAuthError("Login response did not include a token")
         self.tokens = DeepalTokens(str(data["token"]), data.get("refreshToken"))
         self.cac_token = data.get("cacToken")
+        _LOGGER.info("Deepal login successful")
         return data
 
     async def vehicles(self) -> list[dict[str, Any]]:
@@ -308,6 +322,7 @@ class DeepalClient:
             if not self.control_pin:
                 raise DeepalCommandNotReady("Control PIN or rcToken is required")
             await self.check_control_code(self.control_pin)
+        _LOGGER.debug("Deepal sending signed command to %s for vehicle %s", path, vehicle_id)
         serial_data = await self.get_serial_data(serial_type)
         seriral_no = self.decrypt_seriral_no(serial_data)
         signed_payload = {
@@ -320,7 +335,9 @@ class DeepalClient:
         data = await self._post(path, signed_payload)
         if not isinstance(data, dict) or not data.get("commandId"):
             raise DeepalApiError("Control command did not return commandId")
-        return str(data["commandId"])
+        command_id = str(data["commandId"])
+        _LOGGER.debug("Deepal command dispatched: command_id=%s", command_id)
+        return command_id
 
     async def control_doors(self, *, vehicle_id: str, command: str, open_value: bool) -> str:
         """Send a lock/unlock command; never available unless explicitly enabled."""

@@ -37,6 +37,11 @@ from .const import (
     DEFAULT_LANGUAGE,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
+    EVENT_LOGIN_FAILED,
+    EVENT_LOGIN_SUCCESS,
+    EVENT_REAUTH_SUCCESS,
+    EVENT_SMS_FAILED,
+    EVENT_SMS_REQUESTED,
 )
 
 COUNTRY_OPTIONS = {
@@ -93,9 +98,12 @@ class DeepalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 )
             except DeepalRateLimitError:
                 errors["base"] = "too_many_codes"
+                self.hass.bus.async_fire(EVENT_SMS_FAILED, {"country": selected_country, "reason": "rate_limited"})
             except DeepalApiError:
                 errors["base"] = "send_code_failed"
+                self.hass.bus.async_fire(EVENT_SMS_FAILED, {"country": selected_country, "reason": "send_failed"})
             else:
+                self.hass.bus.async_fire(EVENT_SMS_REQUESTED, {"country": selected_country})
                 self._phone_login = {
                     **user_input,
                     "country_code": country_code,
@@ -146,17 +154,24 @@ class DeepalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 vehicles = await client.vehicles()
             except DeepalRateLimitError:
                 errors["base"] = "too_many_codes"
+                self.hass.bus.async_fire(EVENT_LOGIN_FAILED, {"reason": "rate_limited"})
             except DeepalApiError as err:
                 if "APP_1_1_07_002" in str(err):
                     errors["base"] = "bad_sms_code"
+                    self.hass.bus.async_fire(EVENT_LOGIN_FAILED, {"reason": "bad_sms_code"})
                 else:
                     errors["base"] = "login_failed"
+                    self.hass.bus.async_fire(EVENT_LOGIN_FAILED, {"reason": "login_failed"})
             else:
                 if not vehicles:
                     errors["base"] = "no_vehicles"
+                    self.hass.bus.async_fire(EVENT_LOGIN_FAILED, {"reason": "no_vehicles"})
                 else:
+                    vehicle_id = str(vehicles[0]["carId"])
                     if self._reauth_entry is not None:
+                        self.hass.bus.async_fire(EVENT_LOGIN_SUCCESS, {"vehicle_id": vehicle_id, "country": info.get(CONF_COUNTRY), "reauth": True})
                         return await self._async_finish_reauth(login, vehicles, info)
+                    self.hass.bus.async_fire(EVENT_LOGIN_SUCCESS, {"vehicle_id": vehicle_id, "country": info.get(CONF_COUNTRY), "reauth": False})
                     self._login_result = {"login": login, "vehicles": vehicles, "info": info}
                     return await self.async_step_commands()
 
@@ -241,6 +256,7 @@ class DeepalConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
         # rcToken is session-derived. A stored control PIN can mint a fresh rcToken later.
         new_data.pop(CONF_RC_TOKEN, None)
+        self.hass.bus.async_fire(EVENT_REAUTH_SUCCESS, {"vehicle_id": existing_vehicle_id})
         return self.async_update_reload_and_abort(
             self._reauth_entry,
             data_updates=new_data,

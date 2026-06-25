@@ -22,6 +22,13 @@ from .const import (
     DEFAULT_ACTIVE_REFRESH_INTERVAL,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
+    EVENT_COMMAND_COMPLETED,
+    EVENT_COMMAND_FAILED,
+    EVENT_COMMAND_SENT,
+    EVENT_DATA_UPDATED,
+    EVENT_TOKEN_REFRESH_FAILED,
+    EVENT_TOKEN_REFRESHED,
+    EVENT_UPDATE_FAILED,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -57,16 +64,23 @@ class DeepalDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if tokens.refresh_token:
                     new_data[CONF_REFRESH_TOKEN] = tokens.refresh_token
                 self.hass.config_entries.async_update_entry(self.entry, data=new_data)
+                _LOGGER.info("Deepal token refreshed for vehicle %s", self.vehicle_id)
+                self.hass.bus.async_fire(EVENT_TOKEN_REFRESHED, {"vehicle_id": self.vehicle_id})
                 vehicles, condition = await self._async_fetch()
             except (DeepalApiError, DeepalAuthError) as refresh_err:
                 self._record_refresh_failure(refresh_err)
+                self.hass.bus.async_fire(EVENT_TOKEN_REFRESH_FAILED, {"vehicle_id": self.vehicle_id, "error": str(refresh_err)})
                 raise ConfigEntryAuthFailed(f"Authentication failed: {refresh_err}") from refresh_err
         except DeepalApiError as err:
             self._record_refresh_failure(err)
+            self.hass.bus.async_fire(EVENT_UPDATE_FAILED, {"vehicle_id": self.vehicle_id, "error": str(err)})
             raise UpdateFailed(str(err)) from err
 
         self.last_refresh_failure = None
         vehicle = next((item for item in vehicles if str(item.get("carId")) == self.vehicle_id), None)
+        last_updated = self._condition_last_updated(condition)
+        _LOGGER.debug("Deepal data updated for vehicle %s, last_updated=%s", self.vehicle_id, last_updated)
+        self.hass.bus.async_fire(EVENT_DATA_UPDATED, {"vehicle_id": self.vehicle_id, "last_updated": last_updated})
         return {"vehicles": vehicles, "vehicle": vehicle or {}, "condition": condition}
 
     async def _async_fetch(self) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -112,9 +126,12 @@ class DeepalDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
 
         self._command_in_progress = True
+        command_id: str | None = None
         try:
             previous_last_updated = self._condition_last_updated()
             command_id = await send_command()
+            _LOGGER.debug("Deepal command sent for vehicle %s: command_id=%s", self.vehicle_id, command_id)
+            self.hass.bus.async_fire(EVENT_COMMAND_SENT, {"vehicle_id": self.vehicle_id, "command_id": command_id})
             await self.async_poll_command_update(
                 command_id,
                 previous_last_updated=previous_last_updated,
@@ -122,6 +139,12 @@ class DeepalDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 timeout=timeout,
                 interval=interval,
             )
+            _LOGGER.debug("Deepal command completed for vehicle %s: command_id=%s", self.vehicle_id, command_id)
+            self.hass.bus.async_fire(EVENT_COMMAND_COMPLETED, {"vehicle_id": self.vehicle_id, "command_id": command_id})
+        except Exception as err:
+            _LOGGER.warning("Deepal command failed for vehicle %s: %s", self.vehicle_id, err)
+            self.hass.bus.async_fire(EVENT_COMMAND_FAILED, {"vehicle_id": self.vehicle_id, "command_id": command_id, "error": str(err)})
+            raise
         finally:
             self._command_in_progress = False
 

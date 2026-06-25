@@ -42,6 +42,20 @@ DEFAULT_ACTIVE_REFRESH_INTERVAL = 300
 
 BASE_URL = "https://m.iov.changanauto.com.de"
 
+# HA event names
+EVENT_SMS_REQUESTED = f"{DOMAIN}_sms_requested"
+EVENT_SMS_FAILED = f"{DOMAIN}_sms_failed"
+EVENT_LOGIN_SUCCESS = f"{DOMAIN}_login_success"
+EVENT_LOGIN_FAILED = f"{DOMAIN}_login_failed"
+EVENT_REAUTH_SUCCESS = f"{DOMAIN}_reauth_success"
+EVENT_TOKEN_REFRESHED = f"{DOMAIN}_token_refreshed"
+EVENT_TOKEN_REFRESH_FAILED = f"{DOMAIN}_token_refresh_failed"
+EVENT_DATA_UPDATED = f"{DOMAIN}_data_updated"
+EVENT_UPDATE_FAILED = f"{DOMAIN}_update_failed"
+EVENT_COMMAND_SENT = f"{DOMAIN}_command_sent"
+EVENT_COMMAND_COMPLETED = f"{DOMAIN}_command_completed"
+EVENT_COMMAND_FAILED = f"{DOMAIN}_command_failed"
+
 # 2048-bit RSA public key used by the app to encrypt mobile/password/control PIN fields.
 # Extracted from the live app's Dalvik heap and validated against send-auth-code:
 # RSA/ECB/PKCS1Padding succeeds; OAEP variants fail.
