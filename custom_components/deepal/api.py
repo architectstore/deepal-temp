@@ -166,6 +166,7 @@ class DeepalClient:
         if body.get("success") is False:
             code = body.get("code")
             msg = body.get("msg")
+            _LOGGER.warning("Deepal API error response for %s: code=%s msg=%s", path, code, msg)
             if str(code) == "CAC_1_1_01_033":
                 raise DeepalRateLimitError(f"Deepal rate limit: {code} {msg}")
             if path.endswith("/serial-no/get") and str(code) == "COMMON_1_1_01_001":
